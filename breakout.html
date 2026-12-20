@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>打砖块 · 闯关</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;background:#100d18;overflow:hidden;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;}
+  #stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:
+    radial-gradient(circle at 50% 35%, #241c33 0%, #100d18 70%);}
+  #wrap{position:relative;width:min(100vw, calc(100vh * 5 / 3));height:min(100vh, calc(100vw * 3 / 5));
+    font-size:clamp(10px, 1.45vmin, 17px);}
+  canvas{width:100%;height:100%;display:block;border-radius:0.8em;box-shadow:0 0 0 1px rgba(190,150,255,.14),0 1.5em 4em rgba(0,0,0,.55);}
+  #overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(8,5,16,.74);backdrop-filter:blur(6px);border-radius:0.8em;padding:2em;z-index:5;
+    font-size:clamp(12px, 1.9vmin, 20px);}
+  #overlay.show{display:flex}
+  .card{width:100%;max-width:34em;max-height:100%;overflow:auto;text-align:center;color:#f1e8fb;
+    background:linear-gradient(160deg,#2b2140,#1a1428);border:1px solid rgba(190,150,255,.22);
+    border-radius:1em;padding:2em 2.2em;box-shadow:0 1.2em 3em rgba(0,0,0,.6);}
+  .card h1{margin:0 0 .35em;font-size:2.6em;letter-spacing:.06em;
+    background:linear-gradient(180deg,#f3e4ff,#b78cf0 60%,#7d4fc2);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  .card h2{margin:0 0 .6em;font-size:1.7em;color:#d3b3ff;}
+  .card p{margin:.5em 0;font-size:1.05em;line-height:1.75;color:#bcaecf;}
+  .btns{display:flex;gap:.8em;justify-content:center;flex-wrap:wrap;margin:1.6em 0 .4em}
+  button{font-family:inherit;cursor:pointer;border:none;border-radius:.7em;font-size:1.15em;
+    padding:.75em 1.6em;color:#22123a;font-weight:700;
+    background:linear-gradient(180deg,#e3ccff,#ab7fe8);box-shadow:0 .3em 0 #5e3a96,0 .5em 1em rgba(0,0,0,.35);}
+  button:hover{filter:brightness(1.06)}
+  button:active{transform:translateY(.22em);box-shadow:0 .08em 0 #5e3a96}
+  button.ghost{background:linear-gradient(180deg,#3a2f4d,#272035);color:#ddd0ec;box-shadow:0 .3em 0 #151021}
+  .rules{text-align:left;margin-top:1.4em;border-top:1px dashed rgba(190,150,255,.2);padding-top:1.1em;
+    font-size:.92em;line-height:1.85;color:#a99bbf;}
+  kbd{display:inline-block;min-width:1.9em;padding:.12em .45em;margin:0 .12em;border-radius:.35em;font-family:inherit;
+    background:#171022;border:1px solid #4c3a66;border-bottom-width:3px;color:#e6d6ff;font-size:.9em;font-weight:700;}
+  #soundbtn{position:absolute;right:1em;bottom:1em;z-index:6;width:2.6em;height:2.6em;border-radius:50%;
+    background:rgba(16,10,26,.6);border:1px solid rgba(190,150,255,.25);color:#d3b3ff;font-size:1em;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;box-shadow:none;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="wrap">
+    <canvas id="game"></canvas>
+    <div id="overlay"></div>
+    <button id="soundbtn" title="音效开关">🔊</button>
+  </div>
+</div>
+<script>
+(function(){
+'use strict';
+const W=1200,H=720;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+
+const Sfx={ac:null,muted:false,
+  init(){if(this.ac){if(this.ac.state==='suspended')this.ac.resume();return;}
+    try{this.ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){this.ac=null;}},
+  blip(f,d,type,vol,slide){if(!this.ac||this.muted)return;const t=this.ac.currentTime;
+    const o=this.ac.createOscillator(),g=this.ac.createGain();o.type=type||'sine';
+    o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(20,slide),t+d);
+    g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol||.1,t+.012);
+    g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(this.ac.destination);o.start(t);o.stop(t+d+.03);},
+  hit(){this.blip(520,.06,'square',.07);},
+  brick(){this.blip(760,.07,'triangle',.1,980);},
+  lose(){this.blip(200,.25,'sawtooth',.1,.70);},
+  win(){[523,659,784,1046].forEach((f,i)=>setTimeout(()=>this.blip(f,.18,'triangle',.1),i*110));}
+};
+
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay');
+function resize(){const dpr=Math.min(2,window.devicePixelRatio||1);
+  canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);}
+resize();window.addEventListener('resize',resize);
+
+const BR={cols:12,rows:6,x:120,y:110,gap:10,bw:72,bh:26};
+const state={phase:'menu',score:0,lives:3,level:1,bricks:[],paddle:{x:W/2-70,y:650,w:140,h:16},
+  ball:{x:W/2,y:620,vx:0,vy:0,r:9,stuck:true},keys:{},mouseX:null,lastTs:0};
+
+function buildBricks(){
+  state.bricks=[];
+  const palette=['#ff6b81','#ffb84d','#ffe066','#6bd8a4','#57c8ff','#b78cf0'];
+  for(let r=0;r<BR.rows;r++)for(let c=0;c<BR.cols;c++){
+    state.bricks.push({x:BR.x+c*(BR.bw+BR.gap),y:BR.y+r*(BR.bh+BR.gap),
+      w:BR.bw,h:BR.bh,color:palette[r],alive:true,score:(BR.rows-r)*10});
+  }
+}
+function resetBall(){
+  const b=state.ball;b.stuck=true;b.x=state.paddle.x+state.paddle.w/2;b.y=state.paddle.y-12;b.vx=0;b.vy=0;
+}
+function start(){
+  state.score=0;state.lives=3;state.level=1;buildBricks();state.paddle.x=W/2-70;resetBall();
+  state.phase='playing';Sfx.init();renderOverlay();
+}
+function launch(){
+  const b=state.ball;if(!b.stuck)return;b.stuck=false;
+  const ang=-Math.PI/2+(Math.random()*0.5-0.25);
+  const sp=380+state.level*25;
+  b.vx=Math.cos(ang)*sp;b.vy=Math.sin(ang)*sp;
+}
+
+window.addEventListener('keydown',e=>{
+  if(['ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
+  state.keys[e.code]=true;Sfx.init();
+  if(e.code==='Space'){if(state.phase==='menu'||state.phase==='over'||state.phase==='clear')start();else launch();}
+  if(e.code==='Enter'&&(state.phase==='menu'||state.phase==='over'))start();
+});
+window.addEventListener('keyup',e=>{state.keys[e.code]=false;});
+canvas.addEventListener('mousemove',e=>{
+  const rect=canvas.getBoundingClientRect();
+  state.mouseX=(e.clientX-rect.left)/rect.width*W;
+});
+
+function update(dt){
+  const p=state.paddle,b=state.ball;
+  // 挡板移动
+  const sp=560;
+  if(state.keys.ArrowLeft)p.x-=sp*dt;
+  if(state.keys.ArrowRight)p.x+=sp*dt;
+  if(state.mouseX!=null)p.x=state.mouseX-p.w/2;
+  p.x=clamp(p.x,40,W-40-p.w);
+  if(b.stuck){b.x=p.x+p.w/2;b.y=p.y-12;return;}
+  b.x+=b.vx*dt;b.y+=b.vy*dt;
+  // 墙
+  if(b.x<b.r){b.x=b.r;b.vx=Math.abs(b.vx);}
+  if(b.x>W-b.r){b.x=W-b.r;b.vx=-Math.abs(b.vx);}
+  if(b.y<b.r){b.y=b.r;b.vy=Math.abs(b.vy);}
+  // 挡板
+  if(b.vy>0&&b.y+b.r>=p.y&&b.y-b.r<=p.y+p.h&&b.x>=p.x-b.r&&b.x<=p.x+p.w+b.r){
+    const off=(b.x-(p.x+p.w/2))/(p.w/2);
+    const ang=-Math.PI/2+off*1.05;
+    const sp=Math.hypot(b.vx,b.vy)*1.02;
+    b.vx=Math.cos(ang)*sp;b.vy=Math.sin(ang)*sp;b.y=p.y-b.r;Sfx.hit();
+  }
+  // 砖块
+  for(const k of state.bricks){if(!k.alive)continue;
+    if(b.x+b.r>k.x&&b.x-b.r<k.x+k.w&&b.y+b.r>k.y&&b.y-b.r<k.y+k.h){
+      k.alive=false;state.score+=k.score;Sfx.brick();
+      // 简单反弹：按穿透方向
+      const ox=Math.min(b.x+b.r-k.x,k.x+k.w-(b.x-b.r));
+      const oy=Math.min(b.y+b.r-k.y,k.y+k.h-(b.y-b.r));
+      if(ox<oy)b.vx=-b.vx;else b.vy=-b.vy;
+      break;
+    }}
+  // 掉球
+  if(b.y>H+20){
+    state.lives--;Sfx.lose();
+    if(state.lives<=0){state.phase='over';renderOverlay();}else resetBall();
+  }
+  if(state.bricks.every(k=>!k.alive)){
+    state.phase='clear';Sfx.win();renderOverlay();
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#171126';ctx.fillRect(0,0,W,H);
+  // HUD
+  ctx.font='700 22px system-ui,sans-serif';ctx.textAlign='left';
+  ctx.fillStyle='#f1e8fb';ctx.fillText('得分 '+state.score,60,56);
+  ctx.textAlign='center';ctx.fillText('第 '+state.level+' 关',W/2,56);
+  ctx.textAlign='right';ctx.fillStyle='#ff8fa3';
+  ctx.fillText('♥ '.repeat(Math.max(0,state.lives))||'—',W-60,56);
+  // 砖块
+  for(const k of state.bricks){if(!k.alive)continue;
+    ctx.fillStyle=k.color;roundRect(k.x,k.y,k.w,k.h,6);ctx.fill();}
+  // 挡板
+  ctx.fillStyle='#d3b3ff';roundRect(state.paddle.x,state.paddle.y,state.paddle.w,state.paddle.h,8);ctx.fill();
+  // 球
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(state.ball.x,state.ball.y,state.ball.r,0,Math.PI*2);ctx.fill();
+  if(state.ball.stuck){ctx.font='16px system-ui';ctx.fillStyle='#bcaecf';ctx.textAlign='center';
+    ctx.fillText('按 空格 发球',W/2,590);}
+}
+function roundRect(x,y,w,h,rad){ctx.beginPath();ctx.moveTo(x+rad,y);
+  ctx.arcTo(x+w,y,x+w,y+h,rad);ctx.arcTo(x+w,y+h,x,y+h,rad);
+  ctx.arcTo(x,y+h,x,y,rad);ctx.arcTo(x,y,x+w,y,rad);ctx.closePath();}
+
+function renderOverlay(){
+  overlay.innerHTML='';
+  if(state.phase==='playing'){overlay.classList.remove('show');return;}
+  overlay.classList.add('show');
+  const card=document.createElement('div');card.className='card';
+  let html='';
+  if(state.phase==='menu'){
+    html=`<h1>打砖块闯关</h1><p>移动挡板接住小球，消掉全部砖块即可过关；小球落地失去一条命。</p>
+      <div class="rules"><p><kbd>←</kbd><kbd>→</kbd> 或鼠标移动挡板 · <kbd>空格</kbd> 发球</p></div>
+      <div class="btns"><button id="go">开始游戏</button></div>`;
+  }else if(state.phase==='clear'){
+    html=`<h2>过关！🎉</h2><p>当前得分 ${state.score}，下一关球速更快。</p>
+      <div class="btns"><button id="next">下一关</button></div>`;
+  }else if(state.phase==='over'){
+    html=`<h2>游戏结束</h2><p>最终得分 ${state.score}，到达第 ${state.level} 关。</p>
+      <div class="btns"><button id="restart">再来一局</button></div>`;
+  }
+  card.innerHTML=html;overlay.appendChild(card);
+  const go=card.querySelector('#go');if(go)go.onclick=start;
+  const nx=card.querySelector('#next');if(nx)nx.onclick=()=>{state.level++;buildBricks();resetBall();state.phase='playing';renderOverlay();};
+  const rs=card.querySelector('#restart');if(rs)rs.onclick=start;
+}
+
+function loop(ts){
+  if(!state.lastTs)state.lastTs=ts;
+  const dt=Math.min(0.033,(ts-state.lastTs)/1000);state.lastTs=ts;
+  if(state.phase==='playing')update(dt);
+  draw();requestAnimationFrame(loop);
+}
+document.getElementById('soundbtn').onclick=function(){Sfx.muted=!Sfx.muted;this.textContent=Sfx.muted?'🔇':'🔊';};
+renderOverlay();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

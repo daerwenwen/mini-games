@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>俄罗斯方块 · 单人</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;background:#0d1117;overflow:hidden;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;}
+  #stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:
+    radial-gradient(circle at 50% 35%, #1d2733 0%, #0d1117 70%);}
+  #wrap{position:relative;width:min(100vw, calc(100vh * 5 / 3));height:min(100vh, calc(100vw * 3 / 5));
+    font-size:clamp(10px, 1.45vmin, 17px);}
+  canvas{width:100%;height:100%;display:block;border-radius:0.8em;box-shadow:0 0 0 1px rgba(120,180,255,.14),0 1.5em 4em rgba(0,0,0,.55);}
+  #overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(5,9,15,.74);backdrop-filter:blur(6px);border-radius:0.8em;padding:2em;z-index:5;
+    font-size:clamp(12px, 1.9vmin, 20px);}
+  #overlay.show{display:flex}
+  .card{width:100%;max-width:34em;max-height:100%;overflow:auto;text-align:center;color:#e6f0ff;
+    background:linear-gradient(160deg,#1d2a3a,#121a25);border:1px solid rgba(120,180,255,.22);
+    border-radius:1em;padding:2em 2.2em;box-shadow:0 1.2em 3em rgba(0,0,0,.6);}
+  .card h1{margin:0 0 .35em;font-size:2.6em;letter-spacing:.06em;
+    background:linear-gradient(180deg,#dceeff,#6fb6f5 60%,#3a7fc2);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  .card h2{margin:0 0 .6em;font-size:1.7em;color:#9cc8f5;}
+  .card p{margin:.5em 0;font-size:1.05em;line-height:1.75;color:#aebfd4;}
+  .btns{display:flex;gap:.8em;justify-content:center;flex-wrap:wrap;margin:1.6em 0 .4em}
+  button{font-family:inherit;cursor:pointer;border:none;border-radius:.7em;font-size:1.15em;
+    padding:.75em 1.6em;color:#0e2236;font-weight:700;
+    background:linear-gradient(180deg,#cfe6ff,#6fb6f5);box-shadow:0 .3em 0 #2f6da0,0 .5em 1em rgba(0,0,0,.35);}
+  button:hover{filter:brightness(1.06)}
+  button:active{transform:translateY(.22em);box-shadow:0 .08em 0 #2f6da0}
+  button.ghost{background:linear-gradient(180deg,#33425a,#232f3f);color:#d4e3f2;box-shadow:0 .3em 0 #141c28}
+  .rules{text-align:left;margin-top:1.4em;border-top:1px dashed rgba(120,180,255,.2);padding-top:1.1em;
+    font-size:.92em;line-height:1.85;color:#93a8c2;}
+  kbd{display:inline-block;min-width:1.9em;padding:.12em .45em;margin:0 .12em;border-radius:.35em;font-family:inherit;
+    background:#0f1822;border:1px solid #35506a;border-bottom-width:3px;color:#cfe6ff;font-size:.9em;font-weight:700;}
+  #soundbtn{position:absolute;right:1em;bottom:1em;z-index:6;width:2.6em;height:2.6em;border-radius:50%;
+    background:rgba(10,16,24,.6);border:1px solid rgba(120,180,255,.25);color:#9cc8f5;font-size:1em;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;box-shadow:none;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="wrap">
+    <canvas id="game"></canvas>
+    <div id="overlay"></div>
+    <button id="soundbtn" title="音效开关">🔊</button>
+  </div>
+</div>
+<script>
+(function(){
+'use strict';
+const W=1200,H=720;
+const COLS=10,ROWS=20,CELL=30,OX=350,OY=80;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+
+const SHAPES={
+  I:{c:'#57c8ff',m:[[1,1,1,1]]},
+  O:{c:'#ffe066',m:[[1,1],[1,1]]},
+  T:{c:'#b78cf0',m:[[0,1,0],[1,1,1]]},
+  S:{c:'#6bd8a4',m:[[0,1,1],[1,1,0]]},
+  Z:{c:'#ff6b81',m:[[1,1,0],[0,1,1]]},
+  J:{c:'#5a7bff',m:[[1,0,0],[1,1,1]]},
+  L:{c:'#ffb84d',m:[[0,0,1],[1,1,1]]}
+};
+const KEYS=Object.keys(SHAPES);
+
+const Sfx={ac:null,muted:false,
+  init(){if(this.ac){if(this.ac.state==='suspended')this.ac.resume();return;}
+    try{this.ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){this.ac=null;}},
+  blip(f,d,type,vol,slide){if(!this.ac||this.muted)return;const t=this.ac.currentTime;
+    const o=this.ac.createOscillator(),g=this.ac.createGain();o.type=type||'sine';
+    o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(20,slide),t+d);
+    g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol||.1,t+.012);
+    g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(this.ac.destination);o.start(t);o.stop(t+d+.03);},
+  lock(){this.blip(300,.06,'square',.07);},
+  clear(){[660,880,1100].forEach((f,i)=>setTimeout(()=>this.blip(f,.1,'triangle',.09),i*60));},
+  die(){this.blip(200,.3,'sawtooth',.1,.70);}
+};
+
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay');
+function resize(){const dpr=Math.min(2,window.devicePixelRatio||1);
+  canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);}
+resize();window.addEventListener('resize',resize);
+
+const state={phase:'menu',board:[],cur:null,next:null,score:0,lines:0,level:1,drop:0,lastTs:0,bag:[]};
+
+function emptyBoard(){return Array.from({length:ROWS},()=>Array(COLS).fill(null));}
+function rand(){if(!state.bag.length)state.bag=KEYS.slice().sort(()=>Math.random()-.5);return state.bag.pop();}
+function makePiece(k){const s=SHAPES[k];return{key:k,color:s.c,m:s.m.map(r=>r.slice()),x:Math.floor((COLS-s.m[0].length)/2),y:0};}
+function collide(p,dx,dy,m){
+  const mtx=m||p.m;
+  for(let r=0;r<mtx.length;r++)for(let c=0;c<mtx[r].length;c++){
+    if(!mtx[r][c])continue;
+    const x=p.x+dx+c,y=p.y+dy+r;
+    if(x<0||x>=COLS||y>=ROWS)return true;
+    if(y>=0&&state.board[y][x])return true;
+  }
+  return false;
+}
+function rotate(m){const n=m[0].length;const r=m.map(row=>row.slice());
+  const out=Array.from({length:n},()=>Array(m.length).fill(0));
+  for(let y=0;y<m.length;y++)for(let x=0;x<m[0].length;x++)out[x][m.length-1-y]=r[y][x];
+  return out;}
+
+function spawn(){state.cur=state.next||makePiece(rand());state.next=makePiece(rand());
+  if(collide(state.cur,0,0)){state.phase='over';Sfx.die();renderOverlay();}}
+function lock(){
+  const p=state.cur;
+  p.m.forEach((row,r)=>row.forEach((v,c)=>{if(v&&p.y+r>=0)state.board[p.y+r][p.x+c]=p.color;}));
+  Sfx.lock();clearLines();spawn();
+}
+function clearLines(){
+  let cleared=0;
+  for(let r=ROWS-1;r>=0;r--){
+    if(state.board[r].every(Boolean)){state.board.splice(r,1);state.board.unshift(Array(COLS).fill(null));cleared++;r++;}
+  }
+  if(cleared){state.lines+=cleared;const pts=[0,100,300,500,800][cleared]*state.level;state.score+=pts;
+    state.level=Math.floor(state.lines/10)+1;Sfx.clear();}
+}
+function hardDrop(){let d=0;while(!collide(state.cur,0,d+1))d++;state.cur.y+=d;state.score+=d*2;lock();}
+
+function start(){state.board=emptyBoard();state.score=0;state.lines=0;state.level=1;state.bag=[];
+  state.next=makePiece(rand());spawn();state.phase='playing';Sfx.init();renderOverlay();}
+
+window.addEventListener('keydown',e=>{
+  if(['ArrowLeft','ArrowRight','ArrowDown','ArrowUp','Space'].includes(e.code))e.preventDefault();
+  Sfx.init();
+  if(e.code==='KeyP'&&(state.phase==='playing'||state.phase==='paused')){
+    state.phase=state.phase==='playing'?'paused':'playing';renderOverlay();return;}
+  if(state.phase!=='playing'){if(e.code==='Space'||e.code==='Enter')start();return;}
+  const p=state.cur;
+  if(e.code==='ArrowLeft'&&!collide(p,-1,0))p.x--;
+  else if(e.code==='ArrowRight'&&!collide(p,1,0))p.x++;
+  else if(e.code==='ArrowDown'&&!collide(p,0,1)){p.y++;state.score+=1;}
+  else if(e.code==='ArrowUp'){const rm=rotate(p.m);if(!collide(p,0,0,rm))p.m=rm;}
+  else if(e.code==='Space')hardDrop();
+});
+
+function update(dt){
+  state.drop+=dt*1000;
+  const interval=Math.max(90,800-(state.level-1)*70);
+  if(state.drop>=interval){state.drop=0;
+    if(!collide(state.cur,0,1))state.cur.y++;else lock();}
+}
+
+function drawCell(x,y,color){ctx.fillStyle=color;roundRect(OX+x*CELL+2,OY+y*CELL+2,CELL-4,CELL-4,6);ctx.fill();}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#10161f';ctx.fillRect(0,0,W,H);
+  // 棋盘框
+  ctx.strokeStyle='rgba(120,180,255,.18)';ctx.strokeRect(OX-6,OY-6,COLS*CELL+12,ROWS*CELL+12);
+  // 已落定
+  if(state.board&&state.board.length){
+    for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)if(state.board[r]&&state.board[r][c])drawCell(c,r,state.board[r][c]);
+  }
+  // 当前
+  if(state.cur){state.cur.m.forEach((row,r)=>row.forEach((v,c)=>{if(v&&state.cur.y+r>=0)drawCell(state.cur.x+c,state.cur.y+r,state.cur.color);}));}
+  // 侧栏
+  const px=760;
+  ctx.textAlign='left';ctx.font='700 22px system-ui,sans-serif';ctx.fillStyle='#e6f0ff';
+  ctx.fillText('得分',px,150);ctx.font='700 30px system-ui,sans-serif';ctx.fillText(state.score,px,186);
+  ctx.font='700 22px system-ui,sans-serif';ctx.fillText('行数 '+state.lines,px,240);
+  ctx.fillText('等级 '+state.level,px,280);
+  // 下一个
+  ctx.fillText('下一个',px,340);
+  if(state.next){const m=state.next.m;const s=24;
+    m.forEach((row,r)=>row.forEach((v,c)=>{if(v){ctx.fillStyle=state.next.color;
+      roundRect(px+c*s+((3-m[0].length)*s/2),360+r*s,s-4,s-4,5);ctx.fill();}}));}
+}
+function roundRect(x,y,w,h,rad){ctx.beginPath();ctx.moveTo(x+rad,y);
+  ctx.arcTo(x+w,y,x+w,y+h,rad);ctx.arcTo(x+w,y+h,x,y+h,rad);
+  ctx.arcTo(x,y+h,x,y,rad);ctx.arcTo(x,y,x+w,y,rad);ctx.closePath();}
+
+function renderOverlay(){
+  overlay.innerHTML='';
+  if(state.phase==='playing'){overlay.classList.remove('show');return;}
+  overlay.classList.add('show');
+  const card=document.createElement('div');card.className='card';
+  let html='';
+  if(state.phase==='menu'){
+    html=`<h1>俄罗斯方块</h1><p>堆到顶部即失败，消行得分，等级越高下落越快。</p>
+      <div class="rules"><p><kbd>←</kbd><kbd>→</kbd> 移动 · <kbd>↑</kbd> 旋转 · <kbd>↓</kbd> 软降 · <kbd>空格</kbd> 硬降 · <kbd>P</kbd> 暂停</p></div>
+      <div class="btns"><button id="go">开始游戏</button></div>`;
+  }else if(state.phase==='paused'){
+    html=`<h2>已暂停</h2><div class="btns"><button id="go">继续</button><button class="ghost" id="restart">重新开始</button></div>`;
+  }else if(state.phase==='over'){
+    html=`<h2>游戏结束</h2><p>得分 ${state.score} · 消行 ${state.lines} · 第 ${state.level} 级</p>
+      <div class="btns"><button id="restart">再来一局</button></div>`;
+  }
+  card.innerHTML=html;overlay.appendChild(card);
+  const resume=()=>{state.phase='playing';renderOverlay();};
+  const go=card.querySelector('#go');if(go)go.onclick=state.phase==='paused'?resume:start;
+  const rs=card.querySelector('#restart');if(rs)rs.onclick=start;
+}
+
+function loop(ts){
+  if(!state.lastTs)state.lastTs=ts;
+  const dt=Math.min(0.033,(ts-state.lastTs)/1000);state.lastTs=ts;
+  if(state.phase==='playing')update(dt);
+  draw();requestAnimationFrame(loop);
+}
+document.getElementById('soundbtn').onclick=function(){Sfx.muted=!Sfx.muted;this.textContent=Sfx.muted?'🔇':'🔊';};
+renderOverlay();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

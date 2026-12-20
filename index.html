@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>网页小游戏合集</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;min-height:100%;background:#12100c;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;color:#f6e8cf;}
+  body{background:radial-gradient(circle at 50% 20%,#2a2114 0%,#12100c 70%);min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:3em 1.5em;}
+  h1{margin:0 0 .3em;font-size:2.4em;letter-spacing:.06em;
+    background:linear-gradient(180deg,#fff2c4,#f0b93c 60%,#c1820f);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  .sub{color:#9c8a72;margin:.2em 0 2.4em;font-size:1.05em;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1.6em;width:100%;max-width:1000px;}
+  .card{display:block;text-decoration:none;color:inherit;background:linear-gradient(160deg,#2e2114,#1c150d);
+    border:1px solid rgba(255,200,110,.22);border-radius:1.1em;padding:1.8em;box-shadow:0 1.2em 3em rgba(0,0,0,.5);
+    transition:transform .12s,border-color .12s;}
+  .card:hover{transform:translateY(-.4em);border-color:rgba(255,200,110,.45);}
+  .card .ico{font-size:2.6em;}
+  .card h2{margin:.5em 0 .3em;font-size:1.45em;color:#ffd873;}
+  .card p{margin:0;line-height:1.7;color:#cdbb9e;font-size:.95em;}
+  .tag{display:inline-block;margin-top:1em;padding:.3em .8em;border-radius:99px;font-size:.82em;color:#ffe3a3;
+    background:rgba(255,200,110,.1);border:1px solid rgba(255,200,110,.2);}
+</style>
+</head>
+<body>
+  <h1>网页小游戏合集</h1>
+  <p class="sub">单文件 HTML · Canvas 2D · 原生 JS，浏览器打开即玩</p>
+  <div class="grid">
+    <a class="card" href="https://vcnmnmvl0x2q.doubao.link/app/app_17mbhmeev4z">
+      <div class="ico">🐍</div>
+      <h2>贪吃蛇对战</h2>
+      <p>双人同屏抢豆子，撞墙撞身即出局，分数高者胜。</p>
+      <span class="tag">双人 · WASD / 方向键</span>
+    </a>
+    <a class="card" href="https://vcnmnmvl0x2q.doubao.link/app/app_17mbf7sktvm">
+      <div class="ico">🧱</div>
+      <h2>打砖块闯关</h2>
+      <p>移动挡板接住小球，消掉全部砖块过关，球速逐关提升。</p>
+      <span class="tag">单人 · 方向键 / 鼠标</span>
+    </a>
+    <a class="card" href="https://vcnmnmvl0x2q.doubao.link/app/app_17mbhmeezt6">
+      <div class="ico">🧩</div>
+      <h2>俄罗斯方块</h2>
+      <p>旋转堆叠、消除整行，堆到顶部即失败，等级越高下落越快。</p>
+      <span class="tag">单人 · 方向键 / 空格</span>
+    </a>
+  </div>
+</body>
+</html>

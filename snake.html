@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>贪吃蛇对战 · 双人</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;height:100%;background:#0b120c;overflow:hidden;
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif;}
+  #stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:
+    radial-gradient(circle at 50% 40%, #16241a 0%, #0b120c 70%);}
+  #wrap{position:relative;width:min(100vw, calc(100vh * 5 / 3));height:min(100vh, calc(100vw * 3 / 5));
+    font-size:clamp(10px, 1.45vmin, 17px);}
+  canvas{width:100%;height:100%;display:block;border-radius:0.8em;box-shadow:0 0 0 1px rgba(120,220,150,.14),0 1.5em 4em rgba(0,0,0,.55);}
+  #overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(4,10,6,.74);backdrop-filter:blur(6px);border-radius:0.8em;padding:2em;z-index:5;
+    font-size:clamp(12px, 1.9vmin, 20px);}
+  #overlay.show{display:flex}
+  .card{width:100%;max-width:34em;max-height:100%;overflow:auto;text-align:center;color:#e8f5e9;
+    background:linear-gradient(160deg,#1d2e21,#121c15);border:1px solid rgba(120,220,150,.22);
+    border-radius:1em;padding:2em 2.2em;box-shadow:0 1.2em 3em rgba(0,0,0,.6);}
+  .card h1{margin:0 0 .35em;font-size:2.6em;letter-spacing:.06em;
+    background:linear-gradient(180deg,#eaffd8,#7fd98a 60%,#3f9e55);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  .card h2{margin:0 0 .6em;font-size:1.7em;color:#9be8a6;}
+  .card p{margin:.5em 0;font-size:1.05em;line-height:1.75;color:#b7cdbb;}
+  .btns{display:flex;gap:.8em;justify-content:center;flex-wrap:wrap;margin:1.6em 0 .4em}
+  button{font-family:inherit;cursor:pointer;border:none;border-radius:.7em;font-size:1.15em;
+    padding:.75em 1.6em;color:#0f2414;font-weight:700;letter-spacing:.04em;
+    background:linear-gradient(180deg,#b7f2bd,#63c974);box-shadow:0 .3em 0 #2f7a3f,0 .5em 1em rgba(0,0,0,.35);}
+  button:hover{filter:brightness(1.06)}
+  button:active{transform:translateY(.22em);box-shadow:0 .08em 0 #2f7a3f}
+  button.ghost{background:linear-gradient(180deg,#334237,#232f27);color:#d7e8d9;box-shadow:0 .3em 0 #141c17}
+  .rules{text-align:left;margin-top:1.4em;border-top:1px dashed rgba(120,220,150,.2);padding-top:1.1em;
+    font-size:.92em;line-height:1.85;color:#9db8a2;}
+  .rules .grid{display:grid;grid-template-columns:1fr 1fr;gap:.15em 1.4em;margin-top:.3em;}
+  kbd{display:inline-block;min-width:1.9em;padding:.12em .45em;margin:0 .12em;border-radius:.35em;font-family:inherit;
+    background:#0c1710;border:1px solid #3c5a44;border-bottom-width:3px;color:#bff0c6;font-size:.9em;font-weight:700;}
+  #soundbtn{position:absolute;right:1em;bottom:1em;z-index:6;width:2.6em;height:2.6em;border-radius:50%;
+    background:rgba(10,20,13,.6);border:1px solid rgba(120,220,150,.25);color:#9be8a6;font-size:1em;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;box-shadow:none;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="wrap">
+    <canvas id="game"></canvas>
+    <div id="overlay"></div>
+    <button id="soundbtn" title="音效开关">🔊</button>
+  </div>
+</div>
+<script>
+(function(){
+'use strict';
+const W=1200, H=720;
+const OX=60, OY=90, CELL=30, COLS=36, ROWS=20;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+
+/* ---------- 音效 ---------- */
+const Sfx={ac:null,muted:false,
+  init(){if(this.ac){if(this.ac.state==='suspended')this.ac.resume();return;}
+    try{this.ac=new (window.AudioContext||window.webkitAudioContext)();}catch(e){this.ac=null;}},
+  blip(f,d,type,vol,slide){if(!this.ac||this.muted)return;const t=this.ac.currentTime;
+    const o=this.ac.createOscillator(),g=this.ac.createGain();o.type=type||'sine';
+    o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(20,slide),t+d);
+    g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol||.1,t+.012);
+    g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(this.ac.destination);o.start(t);o.stop(t+d+.03);},
+  eat(){this.blip(760,.08,'triangle',.11,1100);},
+  die(){this.blip(220,.25,'sawtooth',.1,.70);},
+  start(){this.blip(520,.1,'triangle',.09,780);}
+};
+
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay');
+function resize(){const dpr=Math.min(2,window.devicePixelRatio||1);
+  canvas.width=Math.round(W*dpr);canvas.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);}
+resize();window.addEventListener('resize',resize);
+
+const state={phase:'menu',snakes:[],food:null,timer:0,step:0,winner:null,lastTs:0};
+
+function mkSnake(id,name,color,body,dir){
+  return {id,name,color,body:body.map(p=>({c:p[0],r:p[1]})),dir:{...dir},nextDir:{...dir},score:0,alive:true};
+}
+function reset(){
+  state.snakes=[
+    mkSnake(1,'P1 蓝蛇','#57c8ff',[[6,10],[5,10],[4,10],[3,10]],{c:1,r:0}),
+    mkSnake(2,'P2 红蛇','#ff7a6b',[[29,10],[30,10],[31,10],[32,10]],{c:-1,r:0})
+  ];
+  state.winner=null;state.timer=0;state.step=0;
+  spawnFood();
+}
+function spawnFood(){
+  const occ=new Set();state.snakes.forEach(s=>s.body.forEach(p=>occ.add(p.c+','+p.r)));
+  let c,r,key;let n=0;
+  do{c=Math.floor(Math.random()*COLS);r=Math.floor(Math.random()*ROWS);key=c+','+r;n++;}
+  while(occ.has(key)&&n<500);
+  state.food={c,r};
+}
+function cellRect(c,r){return{x:OX+c*CELL,y:OY+r*CELL,w:CELL,h:CELL};}
+
+/* ---------- 输入 ---------- */
+const KEYS={
+  p1:{KeyW:{c:0,r:-1},KeyA:{c:-1,r:0},KeyS:{c:0,r:1},KeyD:{c:1,r:0}},
+  p2:{ArrowUp:{c:0,r:-1},ArrowLeft:{c:-1,r:0},ArrowDown:{c:0,r:1},ArrowRight:{c:1,r:0}}
+};
+window.addEventListener('keydown',e=>{
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
+  Sfx.init();
+  if(e.code==='Space'||e.code==='Enter'){
+    if(state.phase==='menu'||state.phase==='over'){start();}
+    else if(state.phase==='playing'){state.phase='paused';renderOverlay();}
+    else if(state.phase==='paused'){state.phase='playing';renderOverlay();}
+    return;
+  }
+  if(e.code==='KeyP'&&(state.phase==='playing'||state.phase==='paused')){
+    state.phase=state.phase==='playing'?'paused':'playing';renderOverlay();return;
+  }
+  if(state.phase!=='playing')return;
+  const maps=[KEYS.p1,KEYS.p2];
+  state.snakes.forEach((s,i)=>{const d=maps[i][e.code];if(!d)return;
+    if(d.c===-s.dir.c&&d.r===-s.dir.r)return; // 禁止掉头
+    s.nextDir=d;});
+});
+
+function start(){reset();state.phase='playing';Sfx.start();renderOverlay();}
+
+/* ---------- 步进 ---------- */
+function step(){
+  state.snakes.forEach(s=>{s.dir={...s.nextDir};});
+  const bodies=state.snakes.map(s=>s.body);
+  state.snakes.forEach((s,i)=>{
+    if(!s.alive)return;
+    const head=s.body[0];
+    const nc=head.c+s.dir.c, nr=head.r+s.dir.r;
+    if(nc<0||nc>=COLS||nr<0||nr>=ROWS){s.alive=false;return;}
+    // 撞身体（含对方）
+    const hit=bodies.some((b,j)=>b.some(p=>p.c===nc&&p.r===nr));
+    if(hit){s.alive=false;return;}
+    s.body.unshift({c:nc,r:nr});
+    if(state.food&&nc===state.food.c&&nr===state.food.r){
+      s.score+=10;Sfx.eat();spawnFood();
+    }else{
+      s.body.pop();
+    }
+  });
+  state.step++;
+  const alive=state.snakes.filter(s=>s.alive);
+  if(alive.length<=1){
+    state.phase='over';
+    if(alive.length===1){state.winner=alive[0];}
+    else{const[a,b]=state.snakes;state.winner=a.score===b.score?null:(a.score>b.score?a:b);}
+    Sfx.die();renderOverlay();
+  }
+}
+
+/* ---------- 渲染 ---------- */
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  // 背景
+  ctx.fillStyle='#0e1a12';ctx.fillRect(0,0,W,H);
+  // HUD
+  ctx.font='700 22px system-ui,sans-serif';
+  state.snakes.forEach((s,i)=>{
+    ctx.fillStyle=s.color;ctx.textAlign='left';
+    ctx.fillText(s.name, 60+i*560, 56);
+    ctx.fillStyle='#e8f5e9';ctx.font='700 26px system-ui,sans-serif';
+    ctx.fillText(s.score, 190+i*560, 56);
+    ctx.font='700 22px system-ui,sans-serif';
+  });
+  // 场地
+  ctx.strokeStyle='rgba(120,220,150,.10)';ctx.lineWidth=1;
+  for(let c=0;c<=COLS;c++){ctx.beginPath();ctx.moveTo(OX+c*CELL,OY);ctx.lineTo(OX+c*CELL,OY+ROWS*CELL);ctx.stroke();}
+  for(let r=0;r<=ROWS;r++){ctx.beginPath();ctx.moveTo(OX,OY+r*CELL);ctx.lineTo(OX+COLS*CELL,OY+r*CELL);ctx.stroke();}
+  // 食物
+  if(state.food){const f=cellRect(state.food.c,state.food.r);
+    ctx.fillStyle='#ffd873';ctx.beginPath();
+    ctx.arc(f.x+CELL/2,f.y+CELL/2,CELL*0.32,0,Math.PI*2);ctx.fill();}
+  // 蛇
+  state.snakes.forEach(s=>{
+    s.body.forEach((p,idx)=>{const r=cellRect(p.c,p.r);
+      ctx.fillStyle=s.color;
+      ctx.globalAlpha=idx===0?1:.82;
+      roundRect(r.x+2,r.y+2,CELL-4,CELL-4,7);ctx.fill();});
+    ctx.globalAlpha=1;
+  });
+}
+function roundRect(x,y,w,h,rad){ctx.beginPath();ctx.moveTo(x+rad,y);
+  ctx.arcTo(x+w,y,x+w,y+h,rad);ctx.arcTo(x+w,y+h,x,y+h,rad);
+  ctx.arcTo(x,y+h,x,y,rad);ctx.arcTo(x,y,x+w,y,rad);ctx.closePath();}
+
+function renderOverlay(){
+  overlay.innerHTML='';
+  if(state.phase==='playing'){overlay.classList.remove('show');return;}
+  overlay.classList.add('show');
+  const card=document.createElement('div');card.className='card';
+  let html='';
+  if(state.phase==='menu'){
+    html=`<h1>贪吃蛇对战</h1><p>双人同屏抢豆子，撞墙、撞身即出局，分数高者胜。</p>
+      <div class="rules"><div class="grid">
+      <div>🔵 P1：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</div>
+      <div>🔴 P2：<kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> 移动</div>
+      </div><p style="margin-top:.6em"><kbd>空格</kbd> 开始 / 暂停 · <kbd>P</kbd> 暂停</p></div>
+      <div class="btns"><button id="go">开始对战</button></div>`;
+  }else if(state.phase==='paused'){
+    html=`<h2>已暂停</h2><div class="btns"><button id="go">继续</button><button class="ghost" id="restart">重新开始</button></div>`;
+  }else if(state.phase==='over'){
+    const w=state.winner;
+    html=`<h2>${w?w.name+' 获胜 🎉':'平局'}</h2>
+      <p>🔵 ${state.snakes[0].name}：${state.snakes[0].score}　🔴 ${state.snakes[1].name}：${state.snakes[1].score}</p>
+      <div class="btns"><button id="restart">再来一局</button></div>`;
+  }
+  card.innerHTML=html;overlay.appendChild(card);
+  const go=card.querySelector('#go');if(go)go.onclick=start;
+  const rs=card.querySelector('#restart');if(rs)rs.onclick=start;
+}
+
+/* ---------- 主循环 ---------- */
+function loop(ts){
+  if(!state.lastTs)state.lastTs=ts;
+  const dt=ts-state.lastTs;state.lastTs=ts;
+  if(state.phase==='playing'){
+    state.timer+=dt;
+    const interval=Math.max(80,140-state.step*1.2);
+    if(state.timer>=interval){state.timer=0;step();}
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+document.getElementById('soundbtn').onclick=function(){Sfx.muted=!Sfx.muted;this.textContent=Sfx.muted?'🔇':'🔊';};
+renderOverlay();
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
