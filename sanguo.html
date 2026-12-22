@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>三国 · 群英抽卡</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@400;600;700;900&display=swap">
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{width:100%;height:100%;background:#07090f;overflow:hidden;}
+  body{
+    display:flex;align-items:center;justify-content:center;
+    font-family:'Noto Serif SC',"Songti SC","PingFang SC",system-ui,-apple-system,sans-serif;
+  }
+  #wrap{position:relative;width:min(100vw, calc(100vh * 5 / 3));aspect-ratio:5/3;}
+  canvas{display:block;width:100%;height:100%;cursor:pointer;touch-action:manipulation;}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game"></canvas></div>
+<script>
+(function () {
+  'use strict';
+
+  var W = 1200, H = 720;
+  var cvs = document.getElementById('game');
+  var ctx = cvs.getContext('2d');
+  var DPR = 1;
+
+  function fit() {
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    cvs.width = Math.round(W * DPR);
+    cvs.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  fit();
+  window.addEventListener('resize', fit);
+
+  /* ===== 武将数据（36 位） ===== */
+  var HEROES = [
+    { n: '吕布',   c: '群', r: 6, t: '温侯' },
+    { n: '关羽',   c: '蜀', r: 6, t: '武圣' },
+    { n: '诸葛亮', c: '蜀', r: 6, t: '卧龙' },
+    { n: '周瑜',   c: '吴', r: 6, t: '美周郎' },
+
+    { n: '曹操',   c: '魏', r: 5, t: '魏武' },
+    { n: '司马懿', c: '魏', r: 5, t: '冢虎' },
+    { n: '张辽',   c: '魏', r: 5, t: '张文远' },
+    { n: '赵云',   c: '蜀', r: 5, t: '子龙' },
+    { n: '马超',   c: '蜀', r: 5, t: '锦马超' },
+    { n: '孙策',   c: '吴', r: 5, t: '小霸王' },
+    { n: '孙权',   c: '吴', r: 5, t: '吴大帝' },
+    { n: '貂蝉',   c: '群', r: 5, t: '闭月' },
+    { n: '董卓',   c: '群', r: 5, t: '太师' },
+    { n: '张角',   c: '群', r: 5, t: '天公将军' },
+
+    { n: '张飞',   c: '蜀', r: 4, t: '燕人' },
+    { n: '黄忠',   c: '蜀', r: 4, t: '汉升' },
+    { n: '魏延',   c: '蜀', r: 4, t: '镇北' },
+    { n: '姜维',   c: '蜀', r: 4, t: '幼麟' },
+    { n: '庞统',   c: '蜀', r: 4, t: '凤雏' },
+    { n: '郭嘉',   c: '魏', r: 4, t: '鬼才' },
+    { n: '夏侯惇', c: '魏', r: 4, t: '独眼' },
+    { n: '许褚',   c: '魏', r: 4, t: '虎痴' },
+    { n: '典韦',   c: '魏', r: 4, t: '古之恶来' },
+    { n: '曹仁',   c: '魏', r: 4, t: '天人将军' },
+    { n: '甘宁',   c: '吴', r: 4, t: '锦帆' },
+    { n: '陆逊',   c: '吴', r: 4, t: '伯言' },
+    { n: '太史慈', c: '吴', r: 4, t: '信义' },
+    { n: '大乔',   c: '吴', r: 4, t: '国色' },
+    { n: '袁绍',   c: '群', r: 4, t: '本初' },
+    { n: '华雄',   c: '群', r: 4, t: '骁骑' },
+
+    { n: '刘备',   c: '蜀', r: 3, t: '玄德' },
+    { n: '张郃',   c: '魏', r: 3, t: '儁乂' },
+    { n: '黄盖',   c: '吴', r: 3, t: '苦肉' },
+    { n: '陈宫',   c: '群', r: 3, t: '刚直' },
+    { n: '颜良',   c: '群', r: 3, t: '河北名将' },
+    { n: '文丑',   c: '群', r: 3, t: '河北名将' }
+  ];
+
+  var CAMP_COLOR = { '魏': '#4a86d8', '蜀': '#3fae7a', '吴': '#dd6047', '群': '#9080bb' };
+  var R_COLOR = { 3: '#6f9fd8', 4: '#b07fd4', 5: '#e8b44a', 6: '#ee5a4a' };
+  var R_NAME = { 3: 'R', 4: 'SR', 5: 'SSR', 6: 'UR' };
+
+  /* ===== 音效（WebAudio 合成） ===== */
+  var Sfx = (function () {
+    var ac = null;
+    function ensure() {
+      if (!ac) {
+        try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ac = null; }
+      }
+      if (ac && ac.state === 'suspended') { ac.resume(); }
+      return ac;
+    }
+    function blip(freq, dur, type, vol, at) {
+      var a = ensure();
+      if (!a) return;
+      var o = a.createOscillator(), g = a.createGain();
+      o.type = type || 'sine';
+      o.frequency.value = freq;
+      var t = a.currentTime + (at || 0);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol || 0.15, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(a.destination);
+      o.start(t); o.stop(t + dur + 0.03);
+    }
+    return {
+      init: ensure,
+      click: function () { blip(680, 0.07, 'triangle', 0.12); },
+      flip: function () { blip(440, 0.06, 'square', 0.035); },
+      reveal: function (r) {
+        if (r >= 6) {
+          blip(880, 0.55, 'sine', 0.2); blip(1320, 0.55, 'sine', 0.13, 0.05); blip(1760, 0.65, 'sine', 0.09, 0.11);
+        } else if (r >= 5) {
+          blip(760, 0.36, 'sine', 0.16); blip(1140, 0.36, 'sine', 0.09, 0.05);
+        } else if (r >= 4) {
+          blip(620, 0.2, 'sine', 0.1);
+        } else {
+          blip(380, 0.12, 'sine', 0.06);
+        }
+      },
+      err: function () { blip(170, 0.18, 'sawtooth', 0.07); },
+      coin: function () { blip(980, 0.1, 'square', 0.06); blip(1320, 0.12, 'square', 0.045, 0.05); }
+    };
+  })();
+
+  /* ===== 状态 ===== */
+  var SAVE_KEY = 'sanguo_gacha_v1';
+
+  var state = {
+    screen: 'home',
+    gems: 5000,
+    shards: 0,
+    owned: {},
+    pity: 0,
+    totalPulls: 0,
+    cards: [],
+    revealStart: 0,
+    revealAll: false,
+    mouse: { x: -1, y: -1 },
+    hit: [],
+    toast: null,
+    time: 0
+  };
+
+  function save() {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({
+        gems: state.gems, shards: state.shards, owned: state.owned,
+        pity: state.pity, totalPulls: state.totalPulls
+      }));
+    } catch (e) { /* 忽略存储失败 */ }
+  }
+  function load() {
+    try {
+      var raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return;
+      var d = JSON.parse(raw);
+      if (typeof d.gems === 'number') state.gems = d.gems;
+      if (typeof d.shards === 'number') state.shards = d.shards;
+      if (d.owned && typeof d.owned === 'object') state.owned = d.owned;
+      if (typeof d.pity === 'number') state.pity = d.pity;
+      if (typeof d.totalPulls === 'number') state.totalPulls = d.totalPulls;
+    } catch (e) { /* 忽略存档损坏 */ }
+  }
+  load();
+
+  function ownedCount() {
+    return Object.keys(state.owned).length;
+  }
+
+  /* ===== 工具 ===== */
+  function pathRound(x, y, w, h, r) {
+    r = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function mix(hex, target, amt) {
+    var n = parseInt(hex.slice(1), 16);
+    var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    var tn = parseInt(target.slice(1), 16);
+    var tr = (tn >> 16) & 255, tg = (tn >> 8) & 255, tb = tn & 255;
+    r = Math.round(r + (tr - r) * amt);
+    g = Math.round(g + (tg - g) * amt);
+    b = Math.round(b + (tb - b) * amt);
+    return 'rgb(' + r + ',' + g + ',' + b + ')';
+  }
+
+  function inside(b, x, y) {
+    return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+  }
+
+  function toast(text) {
+    state.toast = { text: text, until: state.time + 1.8 };
+    Sfx.err();
+  }
+
+  /* ===== 背景星点 ===== */
+  var stars = [];
+  for (var i = 0; i < 110; i++) {
+    stars.push({
+      x: Math.random() * W, y: Math.random() * H,
+      r: Math.random() * 1.5 + 0.3,
+      a: Math.random() * 0.5 + 0.15,
+      p: Math.random() * Math.PI * 2
+    });
+  }
+
+  /* ===== 抽卡逻辑 ===== */
+  function rarityRoll() {
+    var p = Math.random() * 100;
+    if (p < 1.5) return 6;
+    if (p < 12) return 5;
+    if (p < 42) return 4;
+    return 3;
+  }
+  function pickHero(r) {
+    var pool = [];
+    for (var i = 0; i < HEROES.length; i++) {
+      if (HEROES[i].r === r) pool.push(HEROES[i]);
+    }
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function pull(n) {
+    var cost = n === 1 ? 100 : 900;
+    if (state.gems < cost) { toast('玉符不足，可用将魂兑换'); return; }
+    Sfx.init();
+    Sfx.click();
+    state.gems -= cost;
+
+    var rolls = [], hasSR = false, i;
+    for (i = 0; i < n; i++) {
+      state.pity++;
+      var r;
+      if (state.pity >= 60) { r = 5; } else { r = rarityRoll(); }
+      if (r >= 4) hasSR = true;
+      rolls.push(r);
+    }
+    if (n === 10 && !hasSR) {
+      rolls[9] = Math.random() < 0.85 ? 4 : 5;
+    }
+
+    var cards = [];
+    for (i = 0; i < rolls.length; i++) {
+      var hero = pickHero(rolls[i]);
+      var isNew = !state.owned[hero.n];
+      state.owned[hero.n] = (state.owned[hero.n] || 0) + 1;
+      if (!isNew) state.shards += hero.r * 12;
+      if (hero.r >= 5) state.pity = 0;
+      cards.push({ hero: hero, isNew: isNew, flip: 0, sounded: false, glow: 0 });
+    }
+    state.totalPulls += n;
+    state.cards = cards;
+    state.screen = 'reveal';
+    state.revealStart = performance.now();
+    state.revealAll = false;
+    save();
+  }
+
+  function exchange() {
+    if (state.shards < 100) { toast('将魂不足 100'); return; }
+    state.shards -= 100;
+    state.gems += 500;
+    Sfx.init(); Sfx.coin();
+    save();
+  }
+
+  /* ===== 绘制：基础件 ===== */
+  function drawBg() {
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#0a0f1c');
+    g.addColorStop(0.5, '#111227');
+    g.addColorStop(1, '#070a12');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // 星点
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      var tw = 0.55 + 0.45 * Math.sin(state.time * 1.6 + s.p);
+      ctx.globalAlpha = s.a * tw;
+      ctx.fillStyle = '#f6e3b0';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 底部暗角
+    var vg = ctx.createRadialGradient(W / 2, H * 0.55, H * 0.2, W / 2, H * 0.55, H * 0.95);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.62)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
+
+    // 顶部金线
+    var lg = ctx.createLinearGradient(0, 0, W, 0);
+    lg.addColorStop(0, 'rgba(232,180,74,0)');
+    lg.addColorStop(0.5, 'rgba(232,180,74,0.55)');
+    lg.addColorStop(1, 'rgba(232,180,74,0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(0, 0, W, 2);
+  }
+
+  function drawButton(x, y, w, h, label, opt) {
+    opt = opt || {};
+    var hover = inside({ x: x, y: y, w: w, h: h }, state.mouse.x, state.mouse.y);
+    var base = opt.color || '#e8b44a';
+    var alpha = opt.disabled ? 0.35 : 1;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    if (hover && !opt.disabled) {
+      ctx.shadowColor = base;
+      ctx.shadowBlur = 22;
+    }
+    var g = ctx.createLinearGradient(x, y, x, y + h);
+    g.addColorStop(0, mix(base, '#ffffff', hover ? 0.42 : 0.22));
+    g.addColorStop(1, mix(base, '#000000', 0.35));
+    pathRound(x, y, w, h, Math.min(12, h / 2));
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = mix(base, '#ffffff', 0.5);
+    ctx.stroke();
+
+    ctx.fillStyle = '#12100a';
+    ctx.font = '700 ' + Math.round(h * 0.4) + 'px "Noto Serif SC","PingFang SC",sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+
+    if (opt.hint) {
+      ctx.fillStyle = 'rgba(18,16,10,0.62)';
+      ctx.font = '600 ' + Math.round(h * 0.2) + 'px "Noto Serif SC",sans-serif';
+      ctx.fillText(opt.hint, x + w / 2, y + h - h * 0.2);
+    }
+    ctx.restore();
+
+    state.hit.push({ x: x, y: y, w: w, h: h, id: opt.id });
+  }
+
+  /* ===== 绘制：卡牌 ===== */
+  function drawBack(cx, cy, w, h) {
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    pathRound(-w / 2, -h / 2, w, h, w * 0.06);
+    var g = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
+    g.addColorStop(0, '#1a2340');
+    g.addColorStop(1, '#0d1428');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, w * 0.012);
+    ctx.strokeStyle = '#8a6a2e';
+    ctx.stroke();
+
+    // 内框
+    pathRound(-w / 2 + w * 0.06, -h / 2 + h * 0.05, w * 0.88, h * 0.9, w * 0.04);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(232,180,74,0.35)';
+    ctx.stroke();
+
+    // 中央菱形
+    var d = Math.min(w, h) * 0.24;
+    ctx.beginPath();
+    ctx.moveTo(0, -d); ctx.lineTo(d, 0); ctx.lineTo(0, d); ctx.lineTo(-d, 0);
+    ctx.closePath();
+    var dg = ctx.createLinearGradient(-d, -d, d, d);
+    dg.addColorStop(0, 'rgba(232,180,74,0.85)');
+    dg.addColorStop(1, 'rgba(232,180,74,0.22)');
+    ctx.fillStyle = dg;
+    ctx.fill();
+
+    ctx.fillStyle = '#0d1428';
+    ctx.font = '700 ' + Math.round(d * 1.1) + 'px "Noto Serif SC",serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('将', 0, 2);
+    ctx.restore();
+  }
+
+  function drawFace(cx, cy, w, h, hero, isNew) {
+    var col = R_COLOR[hero.r];
+    var camp = CAMP_COLOR[hero.c];
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // 底
+    pathRound(-w / 2, -h / 2, w, h, w * 0.06);
+    var g = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
+    g.addColorStop(0, mix(col, '#141a2c', 0.45));
+    g.addColorStop(0.5, mix(col, '#0d1220', 0.78));
+    g.addColorStop(1, '#0a0e18');
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    // 边框
+    ctx.lineWidth = Math.max(2, w * 0.016);
+    ctx.strokeStyle = col;
+    ctx.stroke();
+
+    // 顶部阵营色带
+    ctx.save();
+    pathRound(-w / 2, -h / 2, w, h, w * 0.06);
+    ctx.clip();
+    var cg = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, -h / 2 + h * 0.22);
+    cg.addColorStop(0, mix(camp, '#000000', 0.15));
+    cg.addColorStop(1, mix(camp, '#ffffff', 0.15));
+    ctx.fillStyle = cg;
+    ctx.fillRect(-w / 2, -h / 2, w, h * 0.2);
+    ctx.restore();
+
+    // 阵营字
+    ctx.fillStyle = '#fff';
+    ctx.font = '700 ' + Math.round(w * 0.115) + 'px "Noto Serif SC",sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(hero.c, -w / 2 + w * 0.09, -h / 2 + h * 0.1);
+
+    // 稀有度标签
+    ctx.textAlign = 'right';
+    ctx.fillStyle = col;
+    ctx.font = '900 ' + Math.round(w * 0.1) + 'px "Noto Serif SC",sans-serif';
+    ctx.fillText(R_NAME[hero.r], w / 2 - w * 0.09, -h / 2 + h * 0.1);
+
+    // 名字
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    var nameSize = Math.round(w * 0.165);
+    if (hero.n.length >= 3) nameSize = Math.round(w * 0.135);
+    ctx.save();
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#fdf6e3';
+    ctx.font = '900 ' + nameSize + 'px "Noto Serif SC",serif';
+    ctx.fillText(hero.n, 0, h * 0.02);
+    ctx.restore();
+
+    // 称号
+    ctx.fillStyle = 'rgba(253,246,227,0.6)';
+    ctx.font = '600 ' + Math.round(w * 0.075) + 'px "Noto Serif SC",sans-serif';
+    ctx.fillText('「' + hero.t + '」', 0, h * 0.02 + nameSize * 1.08);
+
+    // 星级
+    var starStr = '';
+    for (var s = 0; s < hero.r; s++) starStr += '★';
+    ctx.fillStyle = col;
+    ctx.font = '700 ' + Math.round(w * 0.085) + 'px "Noto Serif SC",sans-serif';
+    ctx.fillText(starStr, 0, h / 2 - h * 0.09);
+
+    // NEW 角标
+    if (isNew) {
+      ctx.save();
+      ctx.translate(w / 2 - w * 0.17, h / 2 - h * 0.27);
+      ctx.rotate(-0.18);
+      pathRound(-w * 0.13, -w * 0.05, w * 0.26, w * 0.1, 4);
+      ctx.fillStyle = '#ee5a4a';
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = '700 ' + Math.round(w * 0.062) + 'px "Noto Serif SC",sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('NEW', 0, 1);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawCard(cx, cy, w, h, card) {
+    var flip = card.flip;
+    var sc = Math.max(0.02, Math.abs(Math.cos(Math.PI * Math.min(1, flip))));
+
+    // 已揭示的高稀有度光晕
+    if (flip >= 0.5 && card.hero.r >= 5) {
+      var col = R_COLOR[card.hero.r];
+      var pulse = 0.5 + 0.5 * Math.sin(state.time * 3 + cx * 0.01);
+      ctx.save();
+      ctx.globalAlpha = (card.hero.r >= 6 ? 0.5 : 0.32) * (0.6 + 0.4 * pulse);
+      var rg = ctx.createRadialGradient(cx, cy, w * 0.1, cx, cy, w * 0.95);
+      rg.addColorStop(0, col);
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, w * 0.95, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(sc, 1);
+    if (flip < 0.5) {
+      drawBack(0, 0, w, h);
+    } else {
+      drawFace(0, 0, w, h, card.hero, card.isNew);
+    }
+    ctx.restore();
+  }
+
+  /* ===== 界面：主页 ===== */
+  function drawHome() {
+    // 标题
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.save();
+    ctx.shadowColor = 'rgba(232,180,74,0.6)';
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = '#f4dc9c';
+    ctx.font = '900 56px "Noto Serif SC",serif';
+    ctx.fillText('三国 · 群英抽卡', W / 2, 112);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(240,220,170,0.52)';
+    ctx.font = '600 17px "Noto Serif SC",sans-serif';
+    ctx.fillText('三十六员上将，星落谁家', W / 2, 152);
+
+    // 中央坛
+    var cx = W / 2, cy = 344;
+    ctx.save();
+    var ringR = 168 + 6 * Math.sin(state.time * 1.4);
+    ctx.strokeStyle = 'rgba(232,180,74,0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([10, 12]);
+    ctx.lineDashOffset = -state.time * 22;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 坛上卡背
+    drawBack(cx, cy, 176, 238);
+
+    // 概率说明
+    ctx.fillStyle = 'rgba(240,220,170,0.4)';
+    ctx.font = '500 14px "Noto Serif SC",sans-serif';
+    ctx.fillText('UR 1.5%   SSR 10.5%   SR 30%   R 58%　｜　十连必出 SR+　｜　60 抽保底 SSR', cx, 508);
+
+    // 按钮
+    var by = 536;
+    drawButton(cx - 300, by, 236, 60, '单抽 100', { id: 'pull1', hint: '空格', color: '#8fb4e0' });
+    drawButton(cx + 64, by, 236, 60, '十连 900', { id: 'pull10', hint: '回车', color: '#e8b44a' });
+
+    drawButton(cx - 300, by + 74, 236, 48, '图鉴 ' + ownedCount() + '/' + HEROES.length, { id: 'codex', hint: 'C', color: '#9a8fc4' });
+    drawButton(cx + 64, by + 74, 236, 48, '将魂兑换 (100→500)', { id: 'exchange', hint: 'E', color: '#8fc4a8' });
+
+    // HUD
+    drawHud();
+  }
+
+  function drawHud() {
+    ctx.save();
+    ctx.textBaseline = 'middle';
+
+    // 玉符
+    ctx.textAlign = 'left';
+    drawChip(24, 22, 196, 42, '玉符', state.gems.toLocaleString(), '#e8b44a');
+    // 将魂
+    drawChip(232, 22, 190, 42, '将魂', String(state.shards), '#b07fd4');
+    // 抽数
+    drawChip(434, 22, 168, 42, '累计', state.totalPulls + ' 抽', '#8fb4e0');
+
+    // 图鉴进度（右）
+    var pw = 220;
+    var px = W - pw - 24;
+    pathRound(px, 22, pw, 42, 10);
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(232,180,74,0.26)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    var ratio = ownedCount() / HEROES.length;
+    pathRound(px + 8, 33, pw - 16, 8, 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    if (ratio > 0) {
+      pathRound(px + 8, 33, Math.max(6, (pw - 16) * ratio), 8, 4);
+      var bg = ctx.createLinearGradient(px, 0, px + pw, 0);
+      bg.addColorStop(0, '#8a6a2e');
+      bg.addColorStop(1, '#f4dc9c');
+      ctx.fillStyle = bg;
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(240,220,170,0.78)';
+    ctx.font = '600 14px "Noto Serif SC",sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('图鉴', px + 10, 52);
+    ctx.textAlign = 'right';
+    ctx.fillText(ownedCount() + ' / ' + HEROES.length, px + pw - 10, 52);
+
+    ctx.restore();
+  }
+
+  function drawChip(x, y, w, h, label, value, color) {
+    pathRound(x, y, w, h, 10);
+    ctx.fillStyle = 'rgba(255,255,255,0.05)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(232,180,74,0.26)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x + 20, y + h / 2, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(240,220,170,0.6)';
+    ctx.font = '600 13px "Noto Serif SC",sans-serif';
+    ctx.fillText(label, x + 34, y + h / 2 - 7);
+
+    ctx.fillStyle = '#fdf6e3';
+    ctx.font = '700 17px "Noto Serif SC",sans-serif';
+    ctx.fillText(value, x + 34, y + h / 2 + 10);
+  }
+
+  /* ===== 界面：揭晓 ===== */
+  function drawReveal() {
+    drawHud();
+
+    var n = state.cards.length;
+    var cw, ch, gx = 0, gy = 0, x0, y0, i;
+
+    if (n === 1) {
+      cw = 300; ch = 404;
+      x0 = (W - cw) / 2; y0 = 92;
+    } else {
+      cw = 186; ch = 246; gx = 18; gy = 18;
+      x0 = (W - (5 * cw + 4 * gx)) / 2; y0 = 84;
+    }
+
+    for (i = 0; i < n; i++) {
+      var col = n === 1 ? 0 : i % 5;
+      var row = n === 1 ? 0 : Math.floor(i / 5);
+      var cx = x0 + col * (cw + gx) + cw / 2;
+      var cy = y0 + row * (ch + gy) + ch / 2;
+      drawCard(cx, cy, cw, ch, state.cards[i]);
+    }
+
+    // 底部操作
+    var by = 636;
+    var bw = 200;
+    var totalW = bw * 3 + 24 * 2;
+    var bx = (W - totalW) / 2;
+    drawButton(bx, by, bw, 54, '再抽一次', { id: 'again1', color: '#8fb4e0', hint: '空格' });
+    drawButton(bx + bw + 24, by, bw, 54, '十连 900', { id: 'again10', color: '#e8b44a', hint: '回车' });
+    drawButton(bx + (bw + 24) * 2, by, bw, 54, '返回', { id: 'home', color: '#9a8fc4', hint: 'ESC' });
+
+    // 提示
+    if (!state.revealAll) {
+      ctx.fillStyle = 'rgba(240,220,170,0.35)';
+      ctx.font = '500 14px "Noto Serif SC",sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('点击任意处可立即翻开全部', W / 2, 612);
+    }
+  }
+
+  /* ===== 界面：图鉴 ===== */
+  function drawCodex() {
+    drawHud();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f4dc9c';
+    ctx.font = '900 34px "Noto Serif SC",serif';
+    ctx.fillText('武将图鉴', W / 2, 100);
+
+    var cols = 9, cw = 112, chh = 118, gapx = 10, gapy = 12;
+    var tw = cols * cw + (cols - 1) * gapx;
+    var x0 = (W - tw) / 2;
+    var y0 = 132;
+
+    for (var i = 0; i < HEROES.length; i++) {
+      var hero = HEROES[i];
+      var col = i % cols, row = Math.floor(i / cols);
+      var x = x0 + col * (cw + gapx);
+      var y = y0 + row * (chh + gapy);
+      var has = !!state.owned[hero.n];
+      drawCodexCard(x, y, cw, chh, hero, has);
+    }
+
+    drawButton(W / 2 - 90, 648, 180, 50, '返回', { id: 'home', color: '#9a8fc4', hint: 'ESC' });
+  }
+
+  function drawCodexCard(x, y, w, h, hero, has) {
+    var col = R_COLOR[hero.r];
+    var camp = CAMP_COLOR[hero.c];
+
+    ctx.save();
+    pathRound(x, y, w, h, 8);
+    if (has) {
+      var g = ctx.createLinearGradient(x, y, x, y + h);
+      g.addColorStop(0, mix(col, '#141a2c', 0.55));
+      g.addColorStop(1, '#0b101c');
+      ctx.fillStyle = g;
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    }
+    ctx.fill();
+    ctx.lineWidth = has ? 1.6 : 1;
+    ctx.strokeStyle = has ? col : 'rgba(255,255,255,0.1)';
+    ctx.stroke();
+
+    // 阵营条
+    if (has) {
+      ctx.save();
+      pathRound(x, y, w, h, 8);
+      ctx.clip();
+      ctx.fillStyle = camp;
+      ctx.globalAlpha = 0.75;
+      ctx.fillRect(x, y, w, 4);
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (has) {
+      ctx.fillStyle = '#fdf6e3';
+      ctx.font = '700 ' + (hero.n.length >= 3 ? 17 : 21) + 'px "Noto Serif SC",serif';
+      ctx.fillText(hero.n, x + w / 2, y + h * 0.42);
+
+      ctx.fillStyle = col;
+      ctx.font = '600 11px "Noto Serif SC",sans-serif';
+      ctx.fillText(R_NAME[hero.r] + ' · ' + hero.c, x + w / 2, y + h * 0.66);
+
+      var starStr = '';
+      for (var s = 0; s < hero.r; s++) starStr += '★';
+      ctx.font = '600 10px "Noto Serif SC",sans-serif';
+      ctx.fillStyle = col;
+      ctx.fillText(starStr, x + w / 2, y + h * 0.85);
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.font = '900 30px "Noto Serif SC",serif';
+      ctx.fillText('?', x + w / 2, y + h * 0.46);
+      ctx.font = '500 11px "Noto Serif SC",sans-serif';
+      ctx.fillText('未获得', x + w / 2, y + h * 0.78);
+    }
+    ctx.restore();
+  }
+
+  /* ===== 提示条 ===== */
+  function drawToast() {
+    if (!state.toast || state.time > state.toast.until) return;
+    var t = state.toast;
+    var k = Math.min(1, (t.until - state.time) * 3);
+    ctx.save();
+    ctx.globalAlpha = k;
+    ctx.font = '600 17px "Noto Serif SC",sans-serif';
+    var tw = ctx.measureText(t.text).width + 48;
+    var x = (W - tw) / 2;
+    pathRound(x, H - 78, tw, 44, 22);
+    ctx.fillStyle = 'rgba(20,16,12,0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(232,180,74,0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#f4dc9c';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t.text, W / 2, H - 55);
+    ctx.restore();
+  }
+
+  /* ===== 主循环 ===== */
+  function update(dt) {
+    state.time += dt;
+    var now = performance.now();
+
+    if (state.screen === 'reveal') {
+      for (var i = 0; i < state.cards.length; i++) {
+        var c = state.cards[i];
+        var t0 = state.revealStart + i * 105;
+        var p = (now - t0) / 330;
+        p = Math.max(0, Math.min(1, p));
+        c.flip = state.revealAll ? 1 : p;
+        if (c.flip > 0.5 && !c.sounded) {
+          c.sounded = true;
+          Sfx.reveal(c.hero.r);
+        }
+      }
+    }
+  }
+
+  function draw() {
+    state.hit = [];
+    drawBg();
+    if (state.screen === 'home') drawHome();
+    else if (state.screen === 'reveal') drawReveal();
+    else drawCodex();
+    drawToast();
+  }
+
+  var lastTs = 0;
+  function loop(ts) {
+    if (!lastTs) lastTs = ts;
+    var dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  /* ===== 交互 ===== */
+  function toLocal(e) {
+    var r = cvs.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) / r.width * W,
+      y: (e.clientY - r.top) / r.height * H
+    };
+  }
+
+  cvs.addEventListener('mousemove', function (e) {
+    var p = toLocal(e);
+    state.mouse.x = p.x;
+    state.mouse.y = p.y;
+  });
+  cvs.addEventListener('mouseleave', function () {
+    state.mouse.x = -1; state.mouse.y = -1;
+  });
+
+  function handleAction(id) {
+    if (!id) return;
+    if (id === 'pull1' || id === 'again1') { pull(1); return; }
+    if (id === 'pull10' || id === 'again10') { pull(10); return; }
+    if (id === 'codex') { Sfx.init(); Sfx.click(); state.screen = 'codex'; return; }
+    if (id === 'exchange') { exchange(); return; }
+    if (id === 'home') { Sfx.init(); Sfx.click(); state.screen = 'home'; state.cards = []; return; }
+  }
+
+  cvs.addEventListener('click', function (e) {
+    Sfx.init();
+    var p = toLocal(e);
+    var hits = state.hit;
+    for (var i = hits.length - 1; i >= 0; i--) {
+      if (inside(hits[i], p.x, p.y)) {
+        handleAction(hits[i].id);
+        return;
+      }
+    }
+    // 揭晓页点击空白：全部翻开
+    if (state.screen === 'reveal' && !state.revealAll) {
+      state.revealAll = true;
+      Sfx.flip();
+    }
+  });
+
+  window.addEventListener('keydown', function (e) {
+    var k = e.key;
+    if (k === ' ') {
+      e.preventDefault();
+      Sfx.init();
+      if (state.screen === 'reveal' && !state.revealAll) {
+        state.revealAll = true;
+        Sfx.flip();
+        return;
+      }
+      pull(1);
+    } else if (k === 'Enter') {
+      e.preventDefault();
+      Sfx.init();
+      if (state.screen === 'reveal' && !state.revealAll) {
+        state.revealAll = true;
+        Sfx.flip();
+        return;
+      }
+      pull(10);
+    } else if (k === 'c' || k === 'C') {
+      Sfx.init(); Sfx.click();
+      state.screen = state.screen === 'codex' ? 'home' : 'codex';
+    } else if (k === 'e' || k === 'E') {
+      exchange();
+    } else if (k === 'Escape') {
+      Sfx.init(); Sfx.click();
+      state.screen = 'home';
+      state.cards = [];
+    }
+  });
+})();
+</script>
+</body>
+</html>
